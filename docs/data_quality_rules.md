@@ -22,17 +22,17 @@ Baseline:
 
 | Field | Rule | Action if violated |
 |---|---|---|
-| url | Must not be null | Quarantine |
-| url | Must be unique within processed data | Quarantine duplicate |
+| url | Must not be null or blank | Quarantine |
+| url | Must be unique within each Silver batch; Gold retains latest timestamp/batch per URL | Quarantine duplicate |
 | shares | Must be > 0 | Quarantine |
-| Count fields | Must be >= 0 | Quarantine |
+| Count fields (tokens, links, images, videos, keywords) | Must be nonnegative and not null | Quarantine |
 | global_sentiment_polarity | Must be between -1 and 1 | Quarantine |
 | Weekday flags | Values must be 0 or 1 | Quarantine |
 | Weekday flags | Exactly one weekday must be active | Quarantine |
 | is_weekend | Must match Saturday/Sunday | Quarantine |
 | Channel flags | Values must be 0 or 1 | Quarantine |
 | Channel flags | Maximum one channel may be active | Quarantine |
-| No active channel | Valid; map to `other` | Keep |
+| No active channel | Valid; map to `Unknown` | Keep |
 | n_tokens_content = 0 | Allowed | Keep and monitor |
 | Extreme shares | Allowed | Keep |
 
@@ -51,3 +51,5 @@ This allows failed records to be investigated and reprocessed.
 For each batch:
 
 Bronze record count = Silver record count + Quarantine record count
+
+Gold mapping converts channel and weekday flags into dimension keys. Extended quality rules are evaluated when the corresponding columns are present. Same timestamp/batch Gold replay does not overwrite existing records.

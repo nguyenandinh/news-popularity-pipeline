@@ -115,11 +115,7 @@ def validate_duplicate_url(df):
 
 
 def validate_basic_quality(df):
-    valid_shares, _ = validate_shares(df)
-    valid_sentiment, _ = validate_sentiment(valid_shares)
-    valid_df, _ = validate_weekday(valid_sentiment)
-
-    return valid_df
+    return with_quality_errors(df).filter(F.col("error_reason") == "").drop("error_reason")
 
 
 def deduplicate_url(df):
@@ -164,110 +160,49 @@ def deduplicate_url(df):
     return unique_df, duplicate_df
 
 
-def build_basic_quarantine(df):
-    weekday_columns = [
-        "weekday_is_monday",
-        "weekday_is_tuesday",
-        "weekday_is_wednesday",
-        "weekday_is_thursday",
-        "weekday_is_friday",
-        "weekday_is_saturday",
-        "weekday_is_sunday"
-    ]
+def quality_errors(df):
+    """Return shared rule predicates for filtering and quarantine."""
+    weekdays = [f"weekday_is_{day}" for day in
+                ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")]
+    weekday_sum = sum((F.col(c) for c in weekdays), F.lit(0))
+    valid_weekday = weekday_sum == 1
+    for c in weekdays:
+        valid_weekday = valid_weekday & F.col(c).isin(0, 1)
+    rules = {
+        "INVALID_SHARES": F.col("shares").isNull() | (F.col("shares") <= 0),
+        "INVALID_SENTIMENT": F.col("global_sentiment_polarity").isNull()
+            | ~F.col("global_sentiment_polarity").between(-1, 1),
+        "INVALID_WEEKDAY": ~F.coalesce(valid_weekday, F.lit(False)),
+    }
+    if "url" in df.columns:
+        rules["INVALID_URL"] = F.col("url").isNull() | (F.trim(F.col("url")) == "")
+    if "is_weekend" in df.columns:
+        valid = F.col("is_weekend").isin(0, 1) & (
+            F.col("is_weekend") == F.col("weekday_is_saturday") + F.col("weekday_is_sunday"))
+        rules["INVALID_WEEKEND"] = ~F.coalesce(valid, F.lit(False))
+    channels = [c for c in df.columns if c.startswith("data_channel_is_")]
+    if channels:
+        valid = sum((F.col(c) for c in channels), F.lit(0)) <= 1
+        for c in channels:
+            valid = valid & F.col(c).isin(0, 1)
+        rules["INVALID_CHANNEL"] = ~F.coalesce(valid, F.lit(False))
+    counts = [c for c in ("n_tokens_title", "n_tokens_content", "num_hrefs",
+        "num_self_hrefs", "num_imgs", "num_videos", "num_keywords") if c in df.columns]
+    if counts:
+        invalid = F.lit(False)
+        for c in counts:
+            invalid = invalid | F.col(c).isNull() | (F.col(c) < 0)
+        rules["INVALID_COUNT"] = invalid
+    return rules
 
-    weekday_sum = sum(
-        (F.col(column) for column in weekday_columns),
-        F.lit(0)
-    )
 
-    valid_weekday = (weekday_sum == 1)
-
-    for column in weekday_columns:
-        valid_weekday = valid_weekday & F.col(column).isin(0, 1)
-
-    quarantine_df = df.withColumn(
-        "error_reason",
-        F.concat_ws(
-            "|",
-            F.when(
-                F.col("shares").isNull() | (F.col("shares") <= 0),
-                "INVALID_SHARES"
-            ),
-            F.when(
-                F.col("global_sentiment_polarity").isNull()
-                | (F.col("global_sentiment_polarity") < -1)
-                | (F.col("global_sentiment_polarity") > 1),
-                "INVALID_SENTIMENT"
-            ),
-            F.when(
-                ~F.coalesce(valid_weekday, F.lit(False)),
-                "INVALID_WEEKDAY"
-            )
-        )
-    )
-
-    return quarantine_df.filter(F.col("error_reason") != "")
-
-    unique_df = (
-        ranked_df
-        .filter(F.col("row_number") == 1)
-        .drop("row_number")
-    )
-
-    duplicate_df = (
-        ranked_df
-        .filter(F.col("row_number") > 1)
-        .drop("row_number")
-    )
-
-    return unique_df, duplicate_df
-
+def with_quality_errors(df):
+    return df.withColumn("error_reason", F.concat_ws("|",
+        *[F.when(condition, name) for name, condition in quality_errors(df).items()]))
 
 
 def build_basic_quarantine(df):
-    weekday_columns = [
-        "weekday_is_monday",
-        "weekday_is_tuesday",
-        "weekday_is_wednesday",
-        "weekday_is_thursday",
-        "weekday_is_friday",
-        "weekday_is_saturday",
-        "weekday_is_sunday"
-    ]
-
-    weekday_sum = sum(
-        (F.col(column) for column in weekday_columns),
-        F.lit(0)
-    )
-
-    valid_weekday = (weekday_sum == 1)
-
-    for column in weekday_columns:
-        valid_weekday = valid_weekday & F.col(column).isin(0, 1)
-
-    quarantine_df = df.withColumn(
-        "error_reason",
-        F.concat_ws(
-            "|",
-            F.when(
-                F.col("shares").isNull() | (F.col("shares") <= 0),
-                "INVALID_SHARES"
-            ),
-            F.when(
-                F.col("global_sentiment_polarity").isNull()
-                | (F.col("global_sentiment_polarity") < -1)
-                | (F.col("global_sentiment_polarity") > 1),
-                "INVALID_SENTIMENT"
-            ),
-            F.when(
-                ~F.coalesce(valid_weekday, F.lit(False)),
-                "INVALID_WEEKDAY"
-            )
-        )
-    )
-
-    return quarantine_df.filter(F.col("error_reason") != "")
-
+    return with_quality_errors(df).filter(F.col("error_reason") != "")
 
 
 def reconcile_data(bronze_df, silver_df, quarantine_df):

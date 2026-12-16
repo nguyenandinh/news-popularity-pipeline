@@ -30,3 +30,4 @@ credentials
 # Local PostgreSQL / Airflow runtime
 pgdata/
 airflow-data/
+.pytest_cache/
