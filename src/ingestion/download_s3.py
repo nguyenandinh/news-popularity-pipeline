@@ -1,11 +1,12 @@
+import os
 import argparse
 from pathlib import Path
 
 import boto3
 
 
-BUCKET_NAME = "news-popularity-bronze-de2026-7k3"
-AWS_REGION = "ap-southeast-2"
+BUCKET_NAME = os.getenv("NEWS_S3_BUCKET", "news-popularity-bronze-de2026-7k3")
+AWS_REGION = os.getenv("AWS_DEFAULT_REGION", "ap-southeast-2")
 
 
 def download_batch(batch_id: str, profile_name: str | None = None) -> Path:

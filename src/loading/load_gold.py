@@ -1,3 +1,7 @@
+import argparse
+from pathlib import Path
+from itertools import islice
+from pyspark.sql.window import Window
 
 from psycopg2.extras import execute_values
 import os
@@ -6,6 +10,14 @@ from pyspark.sql import SparkSession
 from pyspark.sql import functions as F
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--batch-id")
+    args = parser.parse_args()
+    if args.batch_id and (len(args.batch_id) != 8 or not args.batch_id.isdigit()):
+        parser.error("batch-id must be YYYYMMDD")
+    path = "data/processed/silver"
+    if args.batch_id:
+        path += f"/batch_id={args.batch_id}"
     spark = (
         SparkSession.builder
         .master("local[1]")
@@ -20,8 +32,15 @@ def main():
     df = (
         spark.read
         .option("recursiveFileLookup", "true")
-        .parquet("data/processed/silver")
+        .parquet(path)
     )
+
+    # One row per URL, latest batch wins across Silver partitions.
+    tie_hash = F.sha2(F.to_json(F.struct(*[F.col(c) for c in sorted(df.columns)])), 256)
+    window = Window.partitionBy("url").orderBy(
+        F.col("ingestion_timestamp").desc(), F.col("batch_id").desc(),
+        F.col("shares").desc(), tie_hash.asc())
+    df = df.withColumn("_rank", F.row_number().over(window)).filter("_rank = 1").drop("_rank")
 
     # Channel mapping
     df_gold = df.withColumn(
@@ -79,6 +98,11 @@ def main():
         user=os.environ["PGUSER"],
         password=os.environ["PGPASSWORD"]
     )
+
+    with conn:
+        with conn.cursor() as cursor:
+            for file in ("01_create_gold_tables.sql", "02_seed_dim_channel.sql"):
+                cursor.execute((Path("sql") / file).read_text())
 
     dimension_queries = {
         "channel": """
@@ -171,8 +195,12 @@ def main():
         ).alias("null_weekday_ids")
     ).show(truncate=False)
 
+    if df_fact.filter(F.col("channel_id").isNull() | F.col("sentiment_id").isNull()
+                      | F.col("weekday_id").isNull()).limit(1).count():
+        raise ValueError("Missing dimension key")
+
     # Prepare records for PostgreSQL
-    records = [
+    records = (
         (
             row["url"],
             row["channel_id"],
@@ -182,8 +210,8 @@ def main():
             row["batch_id"],
             row["ingestion_timestamp"]
         )
-        for row in df_fact.collect()
-    ]
+        for row in df_fact.toLocalIterator()
+    )
 
     upsert_sql = """
         INSERT INTO gold.fact_news_popularity (
@@ -218,7 +246,7 @@ def main():
             );
     """
 
-    print(f"\nPrepared {len(records)} records for Gold UPSERT.")
+    source_count = 0
 
     # Execute Gold UPSERT
     conn = None
@@ -234,12 +262,9 @@ def main():
 
         with conn:
             with conn.cursor() as cursor:
-                execute_values(
-                    cursor,
-                    upsert_sql,
-                    records,
-                    page_size=500
-                )
+                while chunk := list(islice(records, 500)):
+                    execute_values(cursor, upsert_sql, chunk, page_size=500)
+                    source_count += len(chunk)
 
                 cursor.execute("""
                     SELECT COUNT(*)
@@ -249,7 +274,7 @@ def main():
                 total_gold = cursor.fetchone()[0]
 
         print("\nGOLD LOAD RESULT:")
-        print(f"Source records: {len(records)}")
+        print(f"Source records: {source_count}")
         print(f"Gold fact records: {total_gold}")
         print("Transaction committed successfully.")
 

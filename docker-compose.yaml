@@ -7,6 +7,8 @@ services:
       postgres-airflow:
         condition: service_healthy
     environment:
+      NEWS_PROJECT_ROOT: ${NEWS_PROJECT_ROOT:?Set NEWS_PROJECT_ROOT to the absolute checkout path}
+      NEWS_DOCKER_NETWORK: news-popularity-pipeline_default
       AIRFLOW__CORE__EXECUTOR: LocalExecutor
       AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:${AIRFLOW_DB_PASSWORD}@postgres-airflow/airflow
       AIRFLOW__CORE__LOAD_EXAMPLES: "false"
@@ -42,6 +44,8 @@ services:
       postgres-airflow:
         condition: service_healthy
     environment:
+      NEWS_PROJECT_ROOT: ${NEWS_PROJECT_ROOT:?Set NEWS_PROJECT_ROOT to the absolute checkout path}
+      NEWS_DOCKER_NETWORK: news-popularity-pipeline_default
       AIRFLOW__CORE__EXECUTOR: LocalExecutor
       AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:${AIRFLOW_DB_PASSWORD}@postgres-airflow/airflow
       AIRFLOW__CORE__LOAD_EXAMPLES: "false"
@@ -68,6 +72,7 @@ services:
         exec airflow scheduler
 
   etl:
+    image: news-popularity-pipeline-etl:latest
     build:
       context: .
       dockerfile: docker/etl/Dockerfile
@@ -84,3 +89,7 @@ services:
 
 volumes:
   airflow_postgres_data:
+
+networks:
+  default:
+    name: news-popularity-pipeline_default

@@ -1,7 +1,8 @@
+import os
 import boto3
 
-BUCKET_NAME = "news-popularity-bronze-de2026-7k3"
-AWS_REGION = "ap-southeast-2"
+BUCKET_NAME = os.getenv("NEWS_S3_BUCKET", "news-popularity-bronze-de2026-7k3")
+AWS_REGION = os.getenv("AWS_DEFAULT_REGION", "ap-southeast-2")
 BRONZE_PREFIX = "bronze/news_popularity/"
 
 def create_s3_client():
